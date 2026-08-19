@@ -11,6 +11,7 @@ from monarch_api import (
     ReceiptLineItemUpdate,
     ReceiptPage,
     ReceiptSettings,
+    ReceiptSource,
     ReceiptStatus,
     delete_receipt,
     get_receipt,
@@ -57,6 +58,10 @@ def list_command(
         ReceiptStatus | None,
         typer.Option("--status", help="Only include this receipt status."),
     ] = None,
+    source: Annotated[
+        ReceiptSource | None,
+        typer.Option("--source", help="Only include upload or email receipts."),
+    ] = None,
     limit: Annotated[int, typer.Option("--limit", help="Number of receipts to return.")] = 100,
     offset: Annotated[int, typer.Option("--offset", help="Number of receipts to skip.")] = 0,
     json_output: JsonOption = False,
@@ -64,11 +69,15 @@ def list_command(
     output_fields: OutputFieldsOption = None,
     append_output_fields: AppendFieldsOption = None,
 ) -> None:
-    """List receipts."""
+    """List uploaded and emailed receipts."""
     session = require_session(session_path)
     page = list_receipts(
         session,
-        filters=ReceiptFilter(status=status) if status is not None else None,
+        filters=(
+            ReceiptFilter(status=status, source=source)
+            if status is not None or source is not None
+            else None
+        ),
         limit=limit,
         offset=offset,
     )
@@ -330,6 +339,7 @@ def update_settings_command(
 _RECEIPT_COLUMNS = [
     ("id", "meta"),
     ("status", "muted"),
+    ("source", "muted"),
     ("merchant", ""),
     ("date", "muted"),
     ("total", ""),
@@ -352,6 +362,7 @@ def _receipt_row(receipt: Receipt) -> dict[str, object]:
     return {
         "id": receipt.id,
         "status": _enum_value(receipt.status),
+        "source": _enum_value(receipt.source),
         "merchant": order.merchant_name if order else None,
         "date": order.date if order else None,
         "total": format_money(order.grand_total if order else None),
@@ -367,6 +378,7 @@ def _receipt_details(receipt: Receipt) -> dict[str, object]:
     return {
         "id": receipt.id,
         "status": _enum_value(receipt.status),
+        "source": _enum_value(receipt.source),
         "merchant": order.merchant_name if order else None,
         "date": order.date if order else None,
         "total_before_tax": format_money(order.total_before_tax if order else None),

@@ -57,6 +57,7 @@ monarch accounts get ACCOUNT_ID
 monarch transactions list --limit 25
 monarch transactions get TRANSACTION_ID
 monarch receipts list
+monarch receipts list --source email
 monarch receipts get RECEIPT_ID
 monarch cashflow summary 2026-01-01 2026-05-28
 monarch cashflow trends 2026-01-01 2026-05-28

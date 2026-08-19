@@ -7,6 +7,7 @@ from monarch_api import (
     ReceiptOrder,
     ReceiptPage,
     ReceiptSettings,
+    ReceiptSource,
 )
 from typer.testing import CliRunner
 
@@ -27,6 +28,7 @@ def test_receipts_list_renders_receipts(monkeypatch, tmp_path) -> None:
             receipts=[
                 Receipt(
                     id="receipt-123",
+                    source=ReceiptSource.EMAIL,
                     order=ReceiptOrder(
                         id="order-123",
                         merchant_name="Store",
@@ -50,6 +52,38 @@ def test_receipts_list_renders_receipts(monkeypatch, tmp_path) -> None:
     assert result.exit_code == 0
     assert captured["limit"] == 25
     assert "Store" in result.output
+    assert "email" in result.output
+
+
+def test_receipts_list_maps_source_filter(monkeypatch, tmp_path) -> None:
+    session_path = _write_session(tmp_path)
+    captured: dict[str, object] = {}
+
+    def fake_list_receipts(session, *, filters=None, limit=100, offset=0):
+        captured["filters"] = filters
+        return ReceiptPage(
+            receipts=[],
+            total_count=0,
+            limit=limit,
+            offset=offset,
+        )
+
+    monkeypatch.setattr("monarch_cli.groups.receipts.list_receipts", fake_list_receipts)
+
+    result = runner.invoke(
+        app,
+        [
+            "receipts",
+            "list",
+            "--session-path",
+            str(session_path),
+            "--source",
+            "email",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert captured["filters"].source == ReceiptSource.EMAIL
 
 
 def test_receipts_update_parses_line_items(monkeypatch, tmp_path) -> None:
