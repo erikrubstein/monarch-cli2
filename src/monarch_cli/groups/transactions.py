@@ -6,23 +6,19 @@ from typing import Annotated, Any
 
 import typer
 from monarch_api import (
-    CategoryType,
     Transaction,
     TransactionAttachment,
-    TransactionFilter,
-    TransactionPage,
     TransactionReviewStatus,
     TransactionSort,
     TransactionSplit,
-    TransactionSplitDetails,
     TransactionSplitDraft,
-    TransactionVisibility,
     create_transaction,
     delete_transaction,
     delete_transaction_attachment,
     download_transaction_attachment,
     get_transaction,
     get_transaction_attachment,
+    get_transaction_history,
     get_transaction_splits,
     list_transaction_attachments,
     list_transactions,
@@ -32,9 +28,18 @@ from monarch_api import (
     upload_transaction_attachment,
 )
 
+from monarch_cli import transaction_filters as filters
 from monarch_cli.errors import handle_cli_errors, raise_cli_error
 from monarch_cli.input import load_json_argument
-from monarch_cli.options import JsonOption, RawOption, OutputFieldsOption, AppendFieldsOption, SessionPathOption, TrueFalseFilter
+from monarch_cli.options import (
+    AppendFieldsOption,
+    JsonOption,
+    OutputFieldsOption,
+    RawOption,
+    SessionPathOption,
+    TrueFalseFilter,
+    optional_bool,
+)
 from monarch_cli.output import (
     format_bool,
     format_bytes,
@@ -58,43 +63,15 @@ class ReportVisibility(str, Enum):
     HIDDEN = "hidden"
 
 
-class TransactionVisibilityChoice(str, Enum):
-    ALL = "all"
-    VISIBLE = "visible"
-    HIDDEN = "hidden"
-
-
-TransactionIdsOption = Annotated[
-    list[str] | None,
-    typer.Option("--transaction-id", help="Only include this transaction. Repeatable."),
-]
-AccountIdsOption = Annotated[
-    list[str] | None,
-    typer.Option("--account-id", help="Only include this account. Repeatable."),
-]
-CategoryIdsOption = Annotated[
-    list[str] | None,
-    typer.Option("--category-id", help="Only include this category. Repeatable."),
-]
-CategoryGroupIdsOption = Annotated[
-    list[str] | None,
-    typer.Option("--category-group-id", help="Only include this category group. Repeatable."),
-]
-MerchantIdsOption = Annotated[
-    list[str] | None,
-    typer.Option("--merchant-id", help="Only include this merchant. Repeatable."),
-]
-TagIdsOption = Annotated[
-    list[str] | None,
-    typer.Option("--tag-id", help="Only include this tag. Repeatable."),
-]
 UpdateTagIdsOption = Annotated[
     list[str] | None,
     typer.Option("--tag-id", help="Assign this tag. Repeatable."),
 ]
-GoalIdsOption = Annotated[
-    list[str] | None,
-    typer.Option("--goal-id", help="Only include this goal. Repeatable."),
+LinkedPaydownOption = Annotated[
+    TrueFalseFilter | None,
+    typer.Option(
+        "--linked-to-paydown-budget", help="Count a liability payment toward its paydown budget."
+    ),
 ]
 
 
@@ -102,86 +79,45 @@ GoalIdsOption = Annotated[
 @handle_cli_errors
 def list_command(
     session_path: SessionPathOption = None,
-    start_date: Annotated[str | None, typer.Option("--start-date", help="Start date.")] = None,
-    end_date: Annotated[str | None, typer.Option("--end-date", help="End date.")] = None,
-    search: Annotated[str | None, typer.Option("--search", help="Search text.")] = None,
-    transaction_ids: TransactionIdsOption = None,
-    account_ids: AccountIdsOption = None,
-    category_ids: CategoryIdsOption = None,
-    category_group_ids: CategoryGroupIdsOption = None,
-    merchant_ids: MerchantIdsOption = None,
-    tag_ids: TagIdsOption = None,
-    goal_ids: GoalIdsOption = None,
-    min_amount: Annotated[
-        float | None,
-        typer.Option("--min-amount", help="Minimum absolute amount."),
-    ] = None,
-    max_amount: Annotated[
-        float | None,
-        typer.Option("--max-amount", help="Maximum absolute amount."),
-    ] = None,
-    category_type: Annotated[
-        CategoryType | None,
-        typer.Option("--category-type", help="Category type."),
-    ] = None,
-    credits_only: Annotated[bool, typer.Option("--credits-only", help="Only credits.")] = False,
-    debits_only: Annotated[bool, typer.Option("--debits-only", help="Only debits.")] = False,
-    pending: Annotated[
-        TrueFalseFilter | None,
-        typer.Option("--pending", help="Filter by pending status."),
-    ] = None,
-    recurring: Annotated[
-        TrueFalseFilter | None,
-        typer.Option("--recurring", help="Filter by recurring status."),
-    ] = None,
-    split: Annotated[
-        TrueFalseFilter | None,
-        typer.Option("--split", help="Filter by split status."),
-    ] = None,
-    uncategorized: Annotated[
-        TrueFalseFilter | None,
-        typer.Option("--uncategorized", help="Filter by uncategorized status."),
-    ] = None,
-    untagged: Annotated[
-        TrueFalseFilter | None,
-        typer.Option("--untagged", help="Filter by untagged status."),
-    ] = None,
-    has_notes: Annotated[
-        TrueFalseFilter | None,
-        typer.Option("--has-notes", help="Filter by whether notes are present."),
-    ] = None,
-    has_attachments: Annotated[
-        TrueFalseFilter | None,
-        typer.Option("--has-attachments", help="Filter by whether attachments are present."),
-    ] = None,
-    hidden_from_reports: Annotated[
-        TrueFalseFilter | None,
-        typer.Option("--hidden-from-reports", help="Filter by report visibility."),
-    ] = None,
-    needs_review: Annotated[
-        TrueFalseFilter | None,
-        typer.Option("--needs-review", help="Filter by review status."),
-    ] = None,
-    needs_review_by_user_id: Annotated[
-        str | None,
-        typer.Option("--needs-review-by-user-id", help="Needs-review assignee user id."),
-    ] = None,
-    needs_review_unassigned: Annotated[
-        TrueFalseFilter | None,
-        typer.Option("--needs-review-unassigned", help="Filter by unassigned review status."),
-    ] = None,
-    synced_from_institution: Annotated[
-        TrueFalseFilter | None,
-        typer.Option("--synced-from-institution", help="Filter by institution sync status."),
-    ] = None,
-    imported_from_mint: Annotated[
-        TrueFalseFilter | None,
-        typer.Option("--imported-from-mint", help="Filter by Mint import status."),
-    ] = None,
-    visibility: Annotated[
-        TransactionVisibilityChoice | None,
-        typer.Option("--visibility", help="Transaction visibility filter."),
-    ] = None,
+    start_date: filters.StartDateOption = None,
+    end_date: filters.EndDateOption = None,
+    search: filters.SearchOption = None,
+    transaction_ids: filters.TransactionIdsOption = None,
+    account_ids: filters.AccountIdsOption = None,
+    category_ids: filters.CategoryIdsOption = None,
+    category_group_ids: filters.CategoryGroupIdsOption = None,
+    merchant_ids: filters.MerchantIdsOption = None,
+    tag_ids: filters.TagIdsOption = None,
+    goal_ids: filters.GoalIdsOption = None,
+    owner_user_ids: filters.OwnerUserIdsOption = None,
+    exclude_account_ids: filters.ExcludeAccountIdsOption = None,
+    exclude_category_ids: filters.ExcludeCategoryIdsOption = None,
+    exclude_category_group_ids: filters.ExcludeCategoryGroupIdsOption = None,
+    exclude_merchant_ids: filters.ExcludeMerchantIdsOption = None,
+    exclude_goal_ids: filters.ExcludeGoalIdsOption = None,
+    exclude_owner_user_ids: filters.ExcludeOwnerUserIdsOption = None,
+    tag_match: filters.TagMatchOption = None,
+    include_jointly_owned: filters.IncludeJointlyOwnedOption = None,
+    min_absolute_amount: filters.MinAbsoluteAmountOption = None,
+    max_absolute_amount: filters.MaxAbsoluteAmountOption = None,
+    category_type: filters.CategoryTypeOption = None,
+    credits_only: filters.CreditsOnlyOption = False,
+    debits_only: filters.DebitsOnlyOption = False,
+    is_pending: filters.IsPendingOption = None,
+    is_recurring: filters.IsRecurringOption = None,
+    is_split: filters.IsSplitOption = None,
+    is_uncategorized: filters.IsUncategorizedOption = None,
+    is_untagged: filters.IsUntaggedOption = None,
+    has_notes: filters.HasNotesOption = None,
+    has_attachments: filters.HasAttachmentsOption = None,
+    hide_from_reports: filters.HideFromReportsOption = None,
+    needs_review: filters.NeedsReviewOption = None,
+    needs_review_by_user_id: filters.NeedsReviewByUserIdOption = None,
+    needs_review_unassigned: filters.NeedsReviewUnassignedOption = None,
+    synced_from_institution: filters.SyncedFromInstitutionOption = None,
+    imported_from_csv: filters.ImportedFromCsvOption = None,
+    imported_from_mint: filters.ImportedFromMintOption = None,
+    transaction_visibility: filters.TransactionVisibilityOption = None,
     limit: Annotated[int, typer.Option("--limit", help="Number of transactions to return.")] = 100,
     offset: Annotated[int, typer.Option("--offset", help="Number of transactions to skip.")] = 0,
     sort: Annotated[
@@ -197,7 +133,7 @@ def list_command(
     session = require_session(session_path)
     page = list_transactions(
         session,
-        filters=_transaction_filter(
+        filters=filters.build(
             start_date=start_date,
             end_date=end_date,
             search=search,
@@ -208,25 +144,35 @@ def list_command(
             merchant_ids=merchant_ids,
             tag_ids=tag_ids,
             goal_ids=goal_ids,
-            min_amount=min_amount,
-            max_amount=max_amount,
+            owner_user_ids=owner_user_ids,
+            exclude_account_ids=exclude_account_ids,
+            exclude_category_ids=exclude_category_ids,
+            exclude_category_group_ids=exclude_category_group_ids,
+            exclude_merchant_ids=exclude_merchant_ids,
+            exclude_goal_ids=exclude_goal_ids,
+            exclude_owner_user_ids=exclude_owner_user_ids,
+            tag_match=tag_match,
+            include_jointly_owned=include_jointly_owned,
+            min_absolute_amount=min_absolute_amount,
+            max_absolute_amount=max_absolute_amount,
             category_type=category_type,
             credits_only=credits_only,
             debits_only=debits_only,
-            pending=pending,
-            recurring=recurring,
-            split=split,
-            uncategorized=uncategorized,
-            untagged=untagged,
+            is_pending=is_pending,
+            is_recurring=is_recurring,
+            is_split=is_split,
+            is_uncategorized=is_uncategorized,
+            is_untagged=is_untagged,
             has_notes=has_notes,
             has_attachments=has_attachments,
-            hidden_from_reports=hidden_from_reports,
+            hide_from_reports=hide_from_reports,
             needs_review=needs_review,
             needs_review_by_user_id=needs_review_by_user_id,
             needs_review_unassigned=needs_review_unassigned,
             synced_from_institution=synced_from_institution,
+            imported_from_csv=imported_from_csv,
             imported_from_mint=imported_from_mint,
-            visibility=visibility,
+            transaction_visibility=transaction_visibility,
         ),
         limit=limit,
         offset=offset,
@@ -235,12 +181,7 @@ def list_command(
     if json_output:
         render_json(page, include_raw=raw_output)
         return
-    print_table(
-        f"Transactions ({page.total_count} total)",
-        _TRANSACTION_COLUMNS,
-        (_transaction_row(transaction) for transaction in page.transactions),
-        source_rows=page.transactions,
-    )
+    print_transaction_rows(f"Transactions ({page.total_count} total)", page.transactions)
 
 
 @app.command("get")
@@ -272,6 +213,49 @@ def get_command(
     print_key_values("Transaction", _transaction_details(transaction))
 
 
+@app.command("history")
+@handle_cli_errors
+def history_command(
+    transaction_id: Annotated[str, typer.Argument(help="Transaction id.")],
+    session_path: SessionPathOption = None,
+    no_redirect_posted: Annotated[bool, typer.Option("--no-redirect-posted")] = False,
+    json_output: JsonOption = False,
+    raw_output: RawOption = False,
+    output_fields: OutputFieldsOption = None,
+    append_output_fields: AppendFieldsOption = None,
+) -> None:
+    """Show transaction changes, oldest first."""
+    changes = get_transaction_history(
+        require_session(session_path), transaction_id, redirect_posted=not no_redirect_posted
+    )
+    if json_output:
+        render_json(changes, include_raw=raw_output)
+        return
+    print_table(
+        "Transaction History",
+        [
+            ("timestamp", "muted"),
+            ("actor", "muted"),
+            ("event", ""),
+            ("field", "muted"),
+            ("before", ""),
+            ("after", ""),
+        ],
+        (
+            {
+                "timestamp": change.timestamp,
+                "actor": change.user.display_name if change.user else change.actor_type,
+                "event": change.event,
+                "field": change.field,
+                "before": ", ".join(change.removed_tags) or change.old_value,
+                "after": ", ".join(change.added_tags) or change.new_value,
+            }
+            for change in changes
+        ),
+        source_rows=changes,
+    )
+
+
 @app.command("create")
 @handle_cli_errors
 def create_command(
@@ -291,6 +275,7 @@ def create_command(
         typer.Option("--update-balance", help="Update the account balance."),
     ] = False,
     goal_id: Annotated[str | None, typer.Option("--goal-id", help="Goal id.")] = None,
+    linked_to_paydown_budget: LinkedPaydownOption = None,
     json_output: JsonOption = False,
     raw_output: RawOption = False,
     output_fields: OutputFieldsOption = None,
@@ -309,6 +294,7 @@ def create_command(
         owner_user_id=owner_user_id,
         should_update_balance=True if update_balance else None,
         goal_id=goal_id,
+        linked_to_paydown_budget=optional_bool(linked_to_paydown_budget),
     )
     if json_output:
         render_json(transaction, include_raw=raw_output)
@@ -348,6 +334,7 @@ def update_command(
     ] = None,
     tag_ids: UpdateTagIdsOption = None,
     goal_id: Annotated[str | None, typer.Option("--goal-id", help="Goal id.")] = None,
+    linked_to_paydown_budget: LinkedPaydownOption = None,
     clear_goal: Annotated[bool, typer.Option("--clear-goal", help="Remove goal link.")] = False,
     json_output: JsonOption = False,
     raw_output: RawOption = False,
@@ -371,6 +358,7 @@ def update_command(
         owner_user_id=owner_user_id,
         tag_ids=tag_ids,
         goal_id=goal_id,
+        linked_to_paydown_budget=optional_bool(linked_to_paydown_budget),
         clear_goal=clear_goal,
     )
     if json_output:
@@ -669,84 +657,13 @@ _ATTACHMENT_COLUMNS = [
 ]
 
 
-def _transaction_filter(
-    *,
-    start_date: str | None,
-    end_date: str | None,
-    search: str | None,
-    transaction_ids: list[str] | None,
-    account_ids: list[str] | None,
-    category_ids: list[str] | None,
-    category_group_ids: list[str] | None,
-    merchant_ids: list[str] | None,
-    tag_ids: list[str] | None,
-    goal_ids: list[str] | None,
-    min_amount: float | None,
-    max_amount: float | None,
-    category_type: CategoryType | None,
-    credits_only: bool,
-    debits_only: bool,
-    pending: TrueFalseFilter | None,
-    recurring: TrueFalseFilter | None,
-    split: TrueFalseFilter | None,
-    uncategorized: TrueFalseFilter | None,
-    untagged: TrueFalseFilter | None,
-    has_notes: TrueFalseFilter | None,
-    has_attachments: TrueFalseFilter | None,
-    hidden_from_reports: TrueFalseFilter | None,
-    needs_review: TrueFalseFilter | None,
-    needs_review_by_user_id: str | None,
-    needs_review_unassigned: TrueFalseFilter | None,
-    synced_from_institution: TrueFalseFilter | None,
-    imported_from_mint: TrueFalseFilter | None,
-    visibility: TransactionVisibilityChoice | None,
-) -> TransactionFilter | None:
-    values = {
-        "start_date": start_date,
-        "end_date": end_date,
-        "search": search,
-        "transaction_ids": transaction_ids,
-        "account_ids": account_ids,
-        "category_ids": category_ids,
-        "category_group_ids": category_group_ids,
-        "merchant_ids": merchant_ids,
-        "tag_ids": tag_ids,
-        "goal_ids": goal_ids,
-        "min_absolute_amount": min_amount,
-        "max_absolute_amount": max_amount,
-        "category_type": category_type,
-        "credits_only": True if credits_only else None,
-        "debits_only": True if debits_only else None,
-        "is_pending": _true_false_value(pending),
-        "is_recurring": _true_false_value(recurring),
-        "is_split": _true_false_value(split),
-        "is_uncategorized": _true_false_value(uncategorized),
-        "is_untagged": _true_false_value(untagged),
-        "has_notes": _true_false_value(has_notes),
-        "has_attachments": _true_false_value(has_attachments),
-        "hide_from_reports": _true_false_value(hidden_from_reports),
-        "needs_review": _true_false_value(needs_review),
-        "needs_review_by_user_id": needs_review_by_user_id,
-        "needs_review_unassigned": _true_false_value(needs_review_unassigned),
-        "synced_from_institution": _true_false_value(synced_from_institution),
-        "imported_from_mint": _true_false_value(imported_from_mint),
-        "transaction_visibility": _transaction_visibility(visibility),
-    }
-    if not any(value is not None and value != [] for value in values.values()):
-        return None
-    return TransactionFilter(**values)
-
-
-def _transaction_visibility(
-    value: TransactionVisibilityChoice | None,
-) -> TransactionVisibility | None:
-    if value is None:
-        return None
-    return {
-        TransactionVisibilityChoice.ALL: TransactionVisibility.ALL,
-        TransactionVisibilityChoice.VISIBLE: TransactionVisibility.VISIBLE_ONLY,
-        TransactionVisibilityChoice.HIDDEN: TransactionVisibility.HIDDEN_ONLY,
-    }[value]
+def print_transaction_rows(title: str, transactions: list[Transaction]) -> None:
+    print_table(
+        title,
+        _TRANSACTION_COLUMNS,
+        (_transaction_row(t) for t in transactions),
+        source_rows=transactions,
+    )
 
 
 def _transaction_row(transaction: Transaction) -> dict[str, object]:
@@ -779,6 +696,9 @@ def _transaction_details(transaction: Transaction) -> dict[str, object]:
         "split": format_bool(transaction.is_split),
         "has_splits": format_bool(transaction.has_splits),
         "recurring": format_bool(transaction.is_recurring),
+        "recurring_id": transaction.recurring_id,
+        "legacy_recurring_id": transaction.merchant.recurring_id if transaction.merchant else None,
+        "linked_to_paydown_budget": format_bool(transaction.linked_to_paydown_budget),
         "goal": transaction.goal.name if transaction.goal else None,
         "attachments": transaction.attachment_count,
         "owner": transaction.owner.display_name if transaction.owner else None,
@@ -822,12 +742,6 @@ def _hide_from_reports_value(value: ReportVisibility | None) -> bool | None:
     if value is None:
         return None
     return value == ReportVisibility.HIDDEN
-
-
-def _true_false_value(value: TrueFalseFilter | None) -> bool | None:
-    if value is None:
-        return None
-    return value == TrueFalseFilter.TRUE
 
 
 def _split_drafts(data: Any) -> list[TransactionSplitDraft]:

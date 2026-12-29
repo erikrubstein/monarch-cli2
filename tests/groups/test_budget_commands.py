@@ -1,9 +1,20 @@
 from __future__ import annotations
 
-from monarch_api import Budget, BudgetAmount, BudgetCategory, BudgetCategoryRow, BudgetSettings, BudgetStatus, BudgetVariability
+from unittest.mock import Mock
+
+from monarch_api import (
+    Budget,
+    BudgetAmount,
+    BudgetCategory,
+    BudgetCategoryRow,
+    BudgetSettings,
+    BudgetStatus,
+    BudgetVariability,
+)
 from typer.testing import CliRunner
 
 from monarch_cli.app import app
+from monarch_cli.groups import budget
 from monarch_cli.groups.budget import EnabledState, _enabled_value
 
 runner = CliRunner()
@@ -132,3 +143,22 @@ def _write_session(tmp_path):
         encoding="utf-8",
     )
     return session_path
+
+
+def test_paydown_amount_targets_one_month_by_default(monkeypatch, tmp_path) -> None:
+    update = Mock(return_value=True)
+    monkeypatch.setattr(budget, "set_debt_paydown_budget_amount", update)
+    args = [
+        "budget",
+        "set-paydown-amount",
+        "2026-01",
+        "card",
+        "0",
+        "-s",
+        str(_write_session(tmp_path)),
+    ]
+    for flags in ([], ["--apply-to-future"]):
+        result = runner.invoke(app, args + flags)
+        assert result.exit_code == 0, result.output
+        assert update.call_args.args[1:] == ("card", "2026-01", 0)
+        assert update.call_args.kwargs == {"apply_to_future": bool(flags)}

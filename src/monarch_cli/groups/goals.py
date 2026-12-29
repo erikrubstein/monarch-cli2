@@ -5,6 +5,7 @@ from typing import Annotated
 
 import typer
 from monarch_api import (
+    DebtPaydownMethod,
     Goal,
     GoalBudgetAmount,
     GoalEvent,
@@ -15,12 +16,14 @@ from monarch_api import (
     create_goal,
     delete_goal,
     delete_goal_event,
+    get_debt_paydown_plan,
     get_goal,
     get_goal_budget_amounts,
     link_goal_account_balance,
     list_goal_events,
     list_goals,
     restore_goal,
+    save_debt_paydown_plan_to_budget,
     set_goal_budget_amount,
     unlink_goal_account,
     update_goal,
@@ -30,12 +33,26 @@ from monarch_api import (
 )
 
 from monarch_cli.errors import handle_cli_errors, raise_cli_error
-from monarch_cli.options import JsonOption, RawOption, OutputFieldsOption, AppendFieldsOption, SessionPathOption
-from monarch_cli.output import format_bool, format_money, print_key_values, print_success, print_table, print_warning, render_json
+from monarch_cli.options import (
+    AppendFieldsOption,
+    JsonOption,
+    OutputFieldsOption,
+    RawOption,
+    SessionPathOption,
+)
+from monarch_cli.output import (
+    format_bool,
+    format_money,
+    print_key_values,
+    print_success,
+    print_table,
+    print_warning,
+    render_json,
+)
 from monarch_cli.session import require_session
 
 app = typer.Typer(
-    help="Manage goals, goal events, and goal budget amounts.",
+    help="Manage savings goals, goal events, and debt paydown plans.",
     no_args_is_help=True,
 )
 
@@ -48,6 +65,139 @@ class EnabledState(str, Enum):
 class BudgetState(str, Enum):
     INCLUDED = "included"
     EXCLUDED = "excluded"
+
+
+PaydownMethodOption = Annotated[
+    DebtPaydownMethod, typer.Option("--method", help="Paydown strategy.")
+]
+MonthlyPaymentOption = Annotated[
+    float | None,
+    typer.Option(
+        "--additional-monthly-payment", help="Extra monthly amount for avalanche or snowball."
+    ),
+]
+OneTimePaymentOption = Annotated[
+    float | None,
+    typer.Option(
+        "--additional-one-time-payment", help="Extra one-time amount for avalanche or snowball."
+    ),
+]
+
+
+@app.command("debt-paydown")
+@handle_cli_errors
+def debt_paydown_command(
+    method: PaydownMethodOption = DebtPaydownMethod.PLANNED,
+    additional_monthly_payment: MonthlyPaymentOption = None,
+    additional_one_time_payment: OneTimePaymentOption = None,
+    session_path: SessionPathOption = None,
+    json_output: JsonOption = False,
+    raw_output: RawOption = False,
+    output_fields: OutputFieldsOption = None,
+    append_output_fields: AppendFieldsOption = None,
+) -> None:
+    """Preview a debt payoff scenario without changing the budget."""
+    session = require_session(session_path)
+    plan = get_debt_paydown_plan(
+        session,
+        method=method,
+        additional_monthly_payment=additional_monthly_payment,
+        additional_one_time_payment=additional_one_time_payment,
+    )
+    if json_output:
+        render_json(plan, include_raw=raw_output)
+        return
+    print_key_values(
+        "Debt Paydown",
+        {
+            "method": plan.method.value,
+            "principal": format_money(plan.current_principal),
+            "debt_free_date": plan.debt_free_date,
+            "baseline_debt_free_date": plan.baseline_debt_free_date,
+            "projected_total": format_money(plan.projected_total),
+            "projected_interest": format_money(plan.projected_interest),
+            "interest_saved": format_money(plan.interest_saved),
+        },
+    )
+    print_table(
+        "Debts",
+        [
+            ("id", "meta"),
+            ("name", ""),
+            ("balance", ""),
+            ("projected", "muted"),
+            ("debt_free_date", "muted"),
+            ("missing_details", "muted"),
+        ],
+        (
+            {
+                "id": a.id,
+                "name": a.name,
+                "balance": format_money(a.balance),
+                "projected": format_bool(a.is_projected),
+                "debt_free_date": a.debt_free_date,
+                "missing_details": ", ".join(a.missing_details),
+            }
+            for a in plan.accounts
+        ),
+        source_rows=plan.accounts,
+    )
+
+
+@app.command("save-debt-paydown")
+@handle_cli_errors
+def save_debt_paydown_command(
+    method: PaydownMethodOption = DebtPaydownMethod.PLANNED,
+    additional_monthly_payment: MonthlyPaymentOption = None,
+    additional_one_time_payment: OneTimePaymentOption = None,
+    account_ids: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--account-id",
+            help="Include only these projected accounts, excluding the rest. Repeatable.",
+        ),
+    ] = None,
+    session_path: SessionPathOption = None,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip confirmation.")] = False,
+    json_output: JsonOption = False,
+    output_fields: OutputFieldsOption = None,
+    append_output_fields: AppendFieldsOption = None,
+) -> None:
+    """Recalculate and apply the plan to the budget. Does not send payments."""
+    session = require_session(session_path)
+    plan = get_debt_paydown_plan(
+        session,
+        method=method,
+        additional_monthly_payment=additional_monthly_payment,
+        additional_one_time_payment=additional_one_time_payment,
+    )
+    projected = [a for a in plan.accounts if a.is_projected and not a.exclude_from_debt_paydown]
+    if not projected:
+        raise_cli_error("No accounts have a paydown projection.")
+    if account_ids is not None and (
+        not account_ids
+        or len(set(account_ids)) != len(account_ids)
+        or not set(account_ids).issubset(a.id for a in projected)
+    ):
+        raise_cli_error("Choose distinct account ids from the projected accounts.")
+    if not yes:
+        included = [a.name for a in projected if account_ids is None or a.id in account_ids]
+        excluded = [
+            a.name for a in projected if account_ids is not None and a.id not in account_ids
+        ]
+        prompt = f"Apply {plan.method.value} to the budget for {', '.join(included)}"
+        if excluded:
+            prompt += f", excluding {', '.join(excluded)}"
+        if not typer.confirm(prompt + "?"):
+            print_warning("Budget left unchanged.")
+            return
+    saved = save_debt_paydown_plan_to_budget(session, plan, account_ids=account_ids)
+    if json_output:
+        render_json({"saved": saved})
+    elif saved:
+        print_success("Debt paydown plan saved to budget.")
+    else:
+        print_warning("Plan was not saved.")
 
 
 @app.command("list")

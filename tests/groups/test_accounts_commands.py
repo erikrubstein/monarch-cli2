@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-from monarch_api import Account, AccountFilter
+from unittest.mock import Mock
+
+from monarch_api import Account, AccountFilter, AccountGroup
 from typer.testing import CliRunner
 
 from monarch_cli.app import app
+from monarch_cli.groups import accounts
 
 runner = CliRunner()
 
@@ -134,3 +137,58 @@ def _write_session(tmp_path):
         encoding="utf-8",
     )
     return session_path
+
+
+def test_clear_notes_and_edit_debt_fields(monkeypatch, tmp_path) -> None:
+    update = Mock(return_value=Account(id="a", display_name="Card"))
+    monkeypatch.setattr(accounts, "update_account", update)
+    result = runner.invoke(
+        app,
+        [
+            "accounts",
+            "update",
+            "a",
+            "--notes",
+            "",
+            "--apr",
+            "0",
+            "--minimum-payment",
+            "25",
+            "--planned-payment",
+            "50",
+            "--skip-paydown-budget",
+            "false",
+            "--exclude-from-debt-paydown",
+            "true",
+            "-s",
+            str(_write_session(tmp_path)),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    values = update.call_args.kwargs
+    assert values["notes"] == "" and values["apr"] == 0
+    assert values["minimum_payment"] == 25 and values["planned_payment"] == 50
+    assert values["skip_paydown_budget"] is False
+    assert values["exclude_from_debt_paydown"] is True
+
+
+def test_account_groups_require_explicit_destination_and_confirm_delete(
+    monkeypatch, tmp_path
+) -> None:
+    session = ["-s", str(_write_session(tmp_path))]
+    move = Mock(return_value=[AccountGroup(id="g", name="Group", position=0)])
+    delete = Mock(return_value=True)
+    monkeypatch.setattr(accounts, "move_account_to_group", move)
+    monkeypatch.setattr(accounts, "delete_account_group", delete)
+    args = ["accounts", "move-to-group", "a", *session]
+    for flags in ([], ["--ungroup", "--group-id", "g"]):
+        assert runner.invoke(app, args + flags).exit_code != 0
+    move.assert_not_called()
+    assert runner.invoke(app, args + ["--group-id", "g", "--position", "0"]).exit_code == 0
+    assert move.call_args.args[1:] == ("a", "g")
+    assert move.call_args.kwargs == {"position": 0}
+    assert runner.invoke(app, args + ["--ungroup"]).exit_code == 0
+    assert move.call_args.args[1:] == ("a", None)
+    result = runner.invoke(app, ["accounts", "delete-group", "g", *session], input="n\n")
+    assert "left unchanged" in result.output
+    delete.assert_not_called()

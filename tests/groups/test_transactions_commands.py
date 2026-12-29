@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import json
+from unittest.mock import Mock
+
 from monarch_api import (
     AccountReference,
     CategoryReference,
     Transaction,
+    TransactionChange,
     TransactionFilter,
     TransactionPage,
     TransactionSplit,
@@ -13,6 +17,7 @@ from monarch_api import (
 from typer.testing import CliRunner
 
 from monarch_cli.app import app
+from monarch_cli.groups import transactions
 
 runner = CliRunner()
 
@@ -460,3 +465,56 @@ def _write_session(tmp_path):
         encoding="utf-8",
     )
     return session_path
+
+
+def test_history_and_paydown_link(monkeypatch, tmp_path) -> None:
+    session = ["-s", str(_write_session(tmp_path)), "--json"]
+    history = Mock(
+        return_value=[
+            TransactionChange(id="c", timestamp="2026-01-01", event="notes", raw={"detail": True})
+        ]
+    )
+    monkeypatch.setattr(transactions, "get_transaction_history", history)
+    result = runner.invoke(app, ["transactions", "history", "t", "--no-redirect-posted", *session])
+    assert result.exit_code == 0, result.output
+    assert history.call_args.kwargs == {"redirect_posted": False}
+    assert "raw" not in json.loads(result.output)[0]
+    change = Mock(return_value=Transaction(id="t", date="2026-01-01", amount=10))
+    monkeypatch.setattr(transactions, "create_transaction", change)
+    monkeypatch.setattr(transactions, "update_transaction", change)
+    result = runner.invoke(
+        app,
+        [
+            "transactions",
+            "create",
+            "--account-id",
+            "a",
+            "--amount",
+            "10",
+            "--date",
+            "2026-01-01",
+            "--merchant-name",
+            "Bank",
+            "--category-id",
+            "c",
+            "--linked-to-paydown-budget",
+            "true",
+            *session,
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert change.call_args.kwargs["linked_to_paydown_budget"] is True
+    result = runner.invoke(
+        app,
+        [
+            "transactions",
+            "update",
+            "t",
+            "--linked-to-paydown-budget",
+            "false",
+            *session,
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert change.call_args.kwargs["linked_to_paydown_budget"] is False
+    assert change.call_args.kwargs["clear_goal"] is False

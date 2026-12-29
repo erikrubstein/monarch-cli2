@@ -10,7 +10,6 @@ from monarch_api import (
     ReportSort,
     ReportTimeframe,
     SavedReport,
-    TransactionFilter,
     create_saved_report,
     delete_saved_report,
     get_report_data,
@@ -19,9 +18,23 @@ from monarch_api import (
     update_saved_report,
 )
 
+from monarch_cli import transaction_filters as filters
 from monarch_cli.errors import handle_cli_errors, raise_cli_error
-from monarch_cli.options import JsonOption, RawOption, OutputFieldsOption, AppendFieldsOption, SessionPathOption
-from monarch_cli.output import format_money, print_key_values, print_success, print_table, print_warning, render_json
+from monarch_cli.options import (
+    AppendFieldsOption,
+    JsonOption,
+    OutputFieldsOption,
+    RawOption,
+    SessionPathOption,
+)
+from monarch_cli.output import (
+    format_money,
+    print_key_values,
+    print_success,
+    print_table,
+    print_warning,
+    render_json,
+)
 from monarch_cli.session import require_session
 
 app = typer.Typer(
@@ -33,53 +46,51 @@ GroupByOption = Annotated[
     list[ReportGroup] | None,
     typer.Option("--group-by", help="Group report rows. Repeatable."),
 ]
-AccountIdsOption = Annotated[
-    list[str] | None,
-    typer.Option("--account-id", help="Only include this account. Repeatable."),
-]
-CategoryIdsOption = Annotated[
-    list[str] | None,
-    typer.Option("--category-id", help="Only include this category. Repeatable."),
-]
-CategoryGroupIdsOption = Annotated[
-    list[str] | None,
-    typer.Option("--category-group-id", help="Only include this category group. Repeatable."),
-]
-MerchantIdsOption = Annotated[
-    list[str] | None,
-    typer.Option("--merchant-id", help="Only include this merchant. Repeatable."),
-]
-TagIdsOption = Annotated[
-    list[str] | None,
-    typer.Option("--tag-id", help="Only include this tag. Repeatable."),
-]
-GoalIdsOption = Annotated[
-    list[str] | None,
-    typer.Option("--goal-id", help="Only include this goal. Repeatable."),
-]
 
 
 @app.command("data")
 @handle_cli_errors
 def data_command(
     session_path: SessionPathOption = None,
-    start_date: Annotated[str | None, typer.Option("--start-date", help="Start date.")] = None,
-    end_date: Annotated[str | None, typer.Option("--end-date", help="End date.")] = None,
-    search: Annotated[str | None, typer.Option("--search", help="Search text.")] = None,
-    account_ids: AccountIdsOption = None,
-    category_ids: CategoryIdsOption = None,
-    category_group_ids: CategoryGroupIdsOption = None,
-    merchant_ids: MerchantIdsOption = None,
-    tag_ids: TagIdsOption = None,
-    goal_ids: GoalIdsOption = None,
-    min_amount: Annotated[
-        float | None,
-        typer.Option("--min-amount", help="Minimum absolute amount."),
-    ] = None,
-    max_amount: Annotated[
-        float | None,
-        typer.Option("--max-amount", help="Maximum absolute amount."),
-    ] = None,
+    start_date: filters.StartDateOption = None,
+    end_date: filters.EndDateOption = None,
+    search: filters.SearchOption = None,
+    transaction_ids: filters.TransactionIdsOption = None,
+    account_ids: filters.AccountIdsOption = None,
+    category_ids: filters.CategoryIdsOption = None,
+    category_group_ids: filters.CategoryGroupIdsOption = None,
+    merchant_ids: filters.MerchantIdsOption = None,
+    tag_ids: filters.TagIdsOption = None,
+    goal_ids: filters.GoalIdsOption = None,
+    owner_user_ids: filters.OwnerUserIdsOption = None,
+    exclude_account_ids: filters.ExcludeAccountIdsOption = None,
+    exclude_category_ids: filters.ExcludeCategoryIdsOption = None,
+    exclude_category_group_ids: filters.ExcludeCategoryGroupIdsOption = None,
+    exclude_merchant_ids: filters.ExcludeMerchantIdsOption = None,
+    exclude_goal_ids: filters.ExcludeGoalIdsOption = None,
+    exclude_owner_user_ids: filters.ExcludeOwnerUserIdsOption = None,
+    tag_match: filters.TagMatchOption = None,
+    include_jointly_owned: filters.IncludeJointlyOwnedOption = None,
+    min_absolute_amount: filters.MinAbsoluteAmountOption = None,
+    max_absolute_amount: filters.MaxAbsoluteAmountOption = None,
+    category_type: filters.CategoryTypeOption = None,
+    credits_only: filters.CreditsOnlyOption = False,
+    debits_only: filters.DebitsOnlyOption = False,
+    is_pending: filters.IsPendingOption = None,
+    is_recurring: filters.IsRecurringOption = None,
+    is_split: filters.IsSplitOption = None,
+    is_uncategorized: filters.IsUncategorizedOption = None,
+    is_untagged: filters.IsUntaggedOption = None,
+    has_notes: filters.HasNotesOption = None,
+    has_attachments: filters.HasAttachmentsOption = None,
+    hide_from_reports: filters.HideFromReportsOption = None,
+    needs_review: filters.NeedsReviewOption = None,
+    needs_review_by_user_id: filters.NeedsReviewByUserIdOption = None,
+    needs_review_unassigned: filters.NeedsReviewUnassignedOption = None,
+    synced_from_institution: filters.SyncedFromInstitutionOption = None,
+    imported_from_csv: filters.ImportedFromCsvOption = None,
+    imported_from_mint: filters.ImportedFromMintOption = None,
+    transaction_visibility: filters.TransactionVisibilityOption = None,
     group_by: GroupByOption = None,
     timeframe: Annotated[
         ReportTimeframe | None,
@@ -102,18 +113,46 @@ def data_command(
     session = require_session(session_path)
     result = get_report_data(
         session,
-        filters=_transaction_filter(
+        filters=filters.build(
             start_date=start_date,
             end_date=end_date,
             search=search,
+            transaction_ids=transaction_ids,
             account_ids=account_ids,
             category_ids=category_ids,
             category_group_ids=category_group_ids,
             merchant_ids=merchant_ids,
             tag_ids=tag_ids,
             goal_ids=goal_ids,
-            min_amount=min_amount,
-            max_amount=max_amount,
+            owner_user_ids=owner_user_ids,
+            exclude_account_ids=exclude_account_ids,
+            exclude_category_ids=exclude_category_ids,
+            exclude_category_group_ids=exclude_category_group_ids,
+            exclude_merchant_ids=exclude_merchant_ids,
+            exclude_goal_ids=exclude_goal_ids,
+            exclude_owner_user_ids=exclude_owner_user_ids,
+            tag_match=tag_match,
+            include_jointly_owned=include_jointly_owned,
+            min_absolute_amount=min_absolute_amount,
+            max_absolute_amount=max_absolute_amount,
+            category_type=category_type,
+            credits_only=credits_only,
+            debits_only=debits_only,
+            is_pending=is_pending,
+            is_recurring=is_recurring,
+            is_split=is_split,
+            is_uncategorized=is_uncategorized,
+            is_untagged=is_untagged,
+            has_notes=has_notes,
+            has_attachments=has_attachments,
+            hide_from_reports=hide_from_reports,
+            needs_review=needs_review,
+            needs_review_by_user_id=needs_review_by_user_id,
+            needs_review_unassigned=needs_review_unassigned,
+            synced_from_institution=synced_from_institution,
+            imported_from_csv=imported_from_csv,
+            imported_from_mint=imported_from_mint,
+            transaction_visibility=transaction_visibility,
         ),
         group_by=group_by or ReportGroup.CATEGORY,
         timeframe=timeframe,
@@ -124,7 +163,12 @@ def data_command(
         render_json(result, include_raw=raw_output)
         return
     print_key_values("Report Summary", _summary_details(result))
-    print_table("Report Rows", _REPORT_ROW_COLUMNS, (_report_row(row) for row in result.rows), source_rows=result.rows)
+    print_table(
+        "Report Rows",
+        _REPORT_ROW_COLUMNS,
+        (_report_row(row) for row in result.rows),
+        source_rows=result.rows,
+    )
 
 
 @app.command("list-saved")
@@ -142,7 +186,12 @@ def list_saved_command(
     if json_output:
         render_json(reports, include_raw=raw_output)
         return
-    print_table("Saved Reports", _SAVED_REPORT_COLUMNS, (_saved_report_row(report) for report in reports), source_rows=reports)
+    print_table(
+        "Saved Reports",
+        _SAVED_REPORT_COLUMNS,
+        (_saved_report_row(report) for report in reports),
+        source_rows=reports,
+    )
 
 
 @app.command("get-saved")
@@ -171,15 +220,45 @@ def get_saved_command(
 def create_saved_command(
     name: Annotated[str, typer.Argument(help="Saved report name.")],
     session_path: SessionPathOption = None,
-    start_date: Annotated[str | None, typer.Option("--start-date", help="Start date.")] = None,
-    end_date: Annotated[str | None, typer.Option("--end-date", help="End date.")] = None,
-    search: Annotated[str | None, typer.Option("--search", help="Search text.")] = None,
-    account_ids: AccountIdsOption = None,
-    category_ids: CategoryIdsOption = None,
-    category_group_ids: CategoryGroupIdsOption = None,
-    merchant_ids: MerchantIdsOption = None,
-    tag_ids: TagIdsOption = None,
-    goal_ids: GoalIdsOption = None,
+    start_date: filters.StartDateOption = None,
+    end_date: filters.EndDateOption = None,
+    search: filters.SearchOption = None,
+    transaction_ids: filters.TransactionIdsOption = None,
+    account_ids: filters.AccountIdsOption = None,
+    category_ids: filters.CategoryIdsOption = None,
+    category_group_ids: filters.CategoryGroupIdsOption = None,
+    merchant_ids: filters.MerchantIdsOption = None,
+    tag_ids: filters.TagIdsOption = None,
+    goal_ids: filters.GoalIdsOption = None,
+    owner_user_ids: filters.OwnerUserIdsOption = None,
+    exclude_account_ids: filters.ExcludeAccountIdsOption = None,
+    exclude_category_ids: filters.ExcludeCategoryIdsOption = None,
+    exclude_category_group_ids: filters.ExcludeCategoryGroupIdsOption = None,
+    exclude_merchant_ids: filters.ExcludeMerchantIdsOption = None,
+    exclude_goal_ids: filters.ExcludeGoalIdsOption = None,
+    exclude_owner_user_ids: filters.ExcludeOwnerUserIdsOption = None,
+    tag_match: filters.TagMatchOption = None,
+    include_jointly_owned: filters.IncludeJointlyOwnedOption = None,
+    min_absolute_amount: filters.MinAbsoluteAmountOption = None,
+    max_absolute_amount: filters.MaxAbsoluteAmountOption = None,
+    category_type: filters.CategoryTypeOption = None,
+    credits_only: filters.CreditsOnlyOption = False,
+    debits_only: filters.DebitsOnlyOption = False,
+    is_pending: filters.IsPendingOption = None,
+    is_recurring: filters.IsRecurringOption = None,
+    is_split: filters.IsSplitOption = None,
+    is_uncategorized: filters.IsUncategorizedOption = None,
+    is_untagged: filters.IsUntaggedOption = None,
+    has_notes: filters.HasNotesOption = None,
+    has_attachments: filters.HasAttachmentsOption = None,
+    hide_from_reports: filters.HideFromReportsOption = None,
+    needs_review: filters.NeedsReviewOption = None,
+    needs_review_by_user_id: filters.NeedsReviewByUserIdOption = None,
+    needs_review_unassigned: filters.NeedsReviewUnassignedOption = None,
+    synced_from_institution: filters.SyncedFromInstitutionOption = None,
+    imported_from_csv: filters.ImportedFromCsvOption = None,
+    imported_from_mint: filters.ImportedFromMintOption = None,
+    transaction_visibility: filters.TransactionVisibilityOption = None,
     group_by: GroupByOption = None,
     timeframe: Annotated[
         ReportTimeframe | None,
@@ -195,16 +274,46 @@ def create_saved_command(
     report = create_saved_report(
         session,
         name,
-        filters=_transaction_filter(
+        filters=filters.build(
             start_date=start_date,
             end_date=end_date,
             search=search,
+            transaction_ids=transaction_ids,
             account_ids=account_ids,
             category_ids=category_ids,
             category_group_ids=category_group_ids,
             merchant_ids=merchant_ids,
             tag_ids=tag_ids,
             goal_ids=goal_ids,
+            owner_user_ids=owner_user_ids,
+            exclude_account_ids=exclude_account_ids,
+            exclude_category_ids=exclude_category_ids,
+            exclude_category_group_ids=exclude_category_group_ids,
+            exclude_merchant_ids=exclude_merchant_ids,
+            exclude_goal_ids=exclude_goal_ids,
+            exclude_owner_user_ids=exclude_owner_user_ids,
+            tag_match=tag_match,
+            include_jointly_owned=include_jointly_owned,
+            min_absolute_amount=min_absolute_amount,
+            max_absolute_amount=max_absolute_amount,
+            category_type=category_type,
+            credits_only=credits_only,
+            debits_only=debits_only,
+            is_pending=is_pending,
+            is_recurring=is_recurring,
+            is_split=is_split,
+            is_uncategorized=is_uncategorized,
+            is_untagged=is_untagged,
+            has_notes=has_notes,
+            has_attachments=has_attachments,
+            hide_from_reports=hide_from_reports,
+            needs_review=needs_review,
+            needs_review_by_user_id=needs_review_by_user_id,
+            needs_review_unassigned=needs_review_unassigned,
+            synced_from_institution=synced_from_institution,
+            imported_from_csv=imported_from_csv,
+            imported_from_mint=imported_from_mint,
+            transaction_visibility=transaction_visibility,
         ),
         group_by=group_by or ReportGroup.CATEGORY,
         timeframe=timeframe,
@@ -277,38 +386,6 @@ _SAVED_REPORT_COLUMNS = [
     ("group_by", "muted"),
     ("timeframe", "muted"),
 ]
-
-
-def _transaction_filter(
-    *,
-    start_date: str | None = None,
-    end_date: str | None = None,
-    search: str | None = None,
-    account_ids: list[str] | None = None,
-    category_ids: list[str] | None = None,
-    category_group_ids: list[str] | None = None,
-    merchant_ids: list[str] | None = None,
-    tag_ids: list[str] | None = None,
-    goal_ids: list[str] | None = None,
-    min_amount: float | None = None,
-    max_amount: float | None = None,
-) -> TransactionFilter | None:
-    values = {
-        "start_date": start_date,
-        "end_date": end_date,
-        "search": search,
-        "account_ids": account_ids,
-        "category_ids": category_ids,
-        "category_group_ids": category_group_ids,
-        "merchant_ids": merchant_ids,
-        "tag_ids": tag_ids,
-        "goal_ids": goal_ids,
-        "min_absolute_amount": min_amount,
-        "max_absolute_amount": max_amount,
-    }
-    if not any(value is not None and value != [] for value in values.values()):
-        return None
-    return TransactionFilter(**values)
 
 
 def _summary_details(result: ReportResult) -> dict[str, object]:

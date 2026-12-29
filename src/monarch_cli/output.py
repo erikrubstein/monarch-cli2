@@ -2,11 +2,24 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from collections.abc import Iterable, Sequence
 from contextvars import ContextVar
 from enum import Enum
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any
 
+from monarch_api import (
+    BudgetCategoryRow,
+    BudgetFlexRow,
+    BudgetGroupRow,
+    BudgetPaydownRow,
+    DebtPaydownAccount,
+    DebtPaydownPlan,
+    RecurringOccurrence,
+    RecurringStream,
+    ReportGroupValue,
+    Transaction,
+)
 from rich.table import Table
 
 from monarch_cli.theme import console
@@ -108,12 +121,30 @@ def render_json(
     console.print_json(json.dumps(plain, indent=2))
 
 
+# Dataclass fields alone omit these public properties. Avoid evaluating
+# unrelated properties or exposing raw payloads through introspection.
+_COMPUTED_FIELDS = {
+    Transaction: ("imported_from_csv",),
+    RecurringStream: ("needs_review",),
+    ReportGroupValue: ("label",),
+    RecurringOccurrence: ("is_skipped", "is_completed", "is_late"),
+    DebtPaydownAccount: ("missing_details",),
+    DebtPaydownPlan: ("interest_saved",),
+    BudgetCategoryRow: ("amount",),
+    BudgetFlexRow: ("amount",),
+    BudgetGroupRow: ("amount",),
+    BudgetPaydownRow: ("amount",),
+}
+
+
 def to_plain(value: Any, *, include_raw: bool = False) -> Any:
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        names = [field.name for field in dataclasses.fields(value)]
+        names.extend(_COMPUTED_FIELDS.get(type(value), ()))
         return {
-            field.name: to_plain(getattr(value, field.name), include_raw=include_raw)
-            for field in dataclasses.fields(value)
-            if include_raw or field.name != "raw"
+            name: to_plain(getattr(value, name), include_raw=include_raw)
+            for name in names
+            if include_raw or name != "raw"
         }
     if isinstance(value, Enum):
         return value.value

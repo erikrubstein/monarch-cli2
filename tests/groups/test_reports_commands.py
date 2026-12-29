@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from unittest.mock import Mock
+
 from monarch_api import (
     ReportGroup,
     ReportGroupValue,
@@ -8,11 +10,13 @@ from monarch_api import (
     ReportSummary,
     ReportTimeframe,
     SavedReport,
+    TagMatch,
     TransactionFilter,
 )
 from typer.testing import CliRunner
 
 from monarch_cli.app import app
+from monarch_cli.groups import reports, transactions
 
 runner = CliRunner()
 
@@ -155,3 +159,60 @@ def _write_session(tmp_path):
         encoding="utf-8",
     )
     return session_path
+
+
+def test_reports_and_transactions_share_extended_filters(monkeypatch, tmp_path) -> None:
+    query = Mock(return_value=ReportResult(summary=ReportSummary(), rows=[]))
+    monkeypatch.setattr(reports, "get_report_data", query)
+    monkeypatch.setattr(reports, "create_saved_report", query)
+    monkeypatch.setattr(transactions, "list_transactions", query)
+    filters = TransactionFilter(
+        tag_ids=["t"],
+        tag_match=TagMatch.NOT_ANY,
+        exclude_account_ids=["a", "b"],
+        exclude_category_ids=["c"],
+        exclude_category_group_ids=["g"],
+        exclude_goal_ids=["goal"],
+        exclude_owner_user_ids=["user"],
+        exclude_merchant_ids=["m"],
+        include_jointly_owned=False,
+        imported_from_csv=False,
+        min_absolute_amount=0,
+    )
+    args = [
+        "--exclude-account-id",
+        "a",
+        "--exclude-account-id",
+        "b",
+        "--exclude-category-id",
+        "c",
+        "--exclude-category-group-id",
+        "g",
+        "--exclude-merchant-id",
+        "m",
+        "--exclude-goal-id",
+        "goal",
+        "--exclude-owner-user-id",
+        "user",
+        "--include-jointly-owned",
+        "false",
+        "--tag-id",
+        "t",
+        "--tag-match",
+        "not_any",
+        "--imported-from-csv",
+        "false",
+        "--min-amount",
+        "0",
+        "-s",
+        str(_write_session(tmp_path)),
+        "--json",
+    ]
+    for command in (
+        ["reports", "data"],
+        ["reports", "create-saved", "test"],
+        ["transactions", "list"],
+    ):
+        result = runner.invoke(app, command + args)
+        assert result.exit_code == 0, result.output
+        assert query.call_args.kwargs["filters"] == filters

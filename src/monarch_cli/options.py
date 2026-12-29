@@ -12,6 +12,10 @@ class TrueFalseFilter(str, Enum):
     FALSE = "false"
 
 
+def optional_bool(value: TrueFalseFilter | None) -> bool | None:
+    return None if value is None else value == TrueFalseFilter.TRUE
+
+
 SessionPathOption = Annotated[
     Path | None,
     typer.Option(

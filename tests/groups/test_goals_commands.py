@@ -1,9 +1,20 @@
 from __future__ import annotations
 
-from monarch_api import Goal, GoalBudgetAmount, GoalType
+import json
+from unittest.mock import Mock
+
+from monarch_api import (
+    DebtPaydownAccount,
+    DebtPaydownMethod,
+    DebtPaydownPlan,
+    Goal,
+    GoalBudgetAmount,
+    GoalType,
+)
 from typer.testing import CliRunner
 
 from monarch_cli.app import app
+from monarch_cli.groups import goals
 from monarch_cli.groups.goals import BudgetState, EnabledState, _budget_value, _enabled_value
 
 runner = CliRunner()
@@ -133,3 +144,40 @@ def _write_session(tmp_path):
         encoding="utf-8",
     )
     return session_path
+
+
+def test_preview_and_save_debt_paydown(monkeypatch, tmp_path) -> None:
+    plan = DebtPaydownPlan(
+        method=DebtPaydownMethod.SNOWBALL,
+        baseline_interest=50,
+        projected_interest=30,
+        accounts=[
+            DebtPaydownAccount(id="a", name="Card", is_projected=True),
+            DebtPaydownAccount(id="b", name="Loan", is_projected=True),
+        ],
+    )
+    preview = Mock(return_value=plan)
+    save = Mock(return_value=True)
+    monkeypatch.setattr(goals, "get_debt_paydown_plan", preview)
+    monkeypatch.setattr(goals, "save_debt_paydown_plan_to_budget", save)
+    args = [
+        "--method",
+        "snowball",
+        "--additional-monthly-payment",
+        "10",
+        "-s",
+        str(_write_session(tmp_path)),
+    ]
+    result = runner.invoke(app, ["goals", "debt-paydown", *args, "--json"])
+    assert json.loads(result.output)["interest_saved"] == 20
+    assert preview.call_args.kwargs["additional_monthly_payment"] == 10
+    command = ["goals", "save-debt-paydown", *args]
+    result = runner.invoke(app, command + ["--account-id", "a"], input="n\n")
+    assert "excluding Loan" in result.output
+    assert runner.invoke(app, command + ["--account-id", "unknown", "--yes"]).exit_code != 0
+    save.assert_not_called()
+    for flags, ids in ((["--account-id", "a"], ["a"]), ([], None)):
+        result = runner.invoke(app, command + flags + ["--yes"])
+        assert result.exit_code == 0, result.output
+        assert save.call_args.args[1] is plan
+        assert save.call_args.kwargs["account_ids"] == ids

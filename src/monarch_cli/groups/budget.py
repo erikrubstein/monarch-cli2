@@ -35,13 +35,28 @@ from monarch_api import (
     set_budget_group_amount,
     set_budget_group_rollover,
     set_budget_group_variability,
+    set_debt_paydown_budget_amount,
     set_flex_budget_amount,
     set_flex_rollover_settings,
 )
 
 from monarch_cli.errors import handle_cli_errors, raise_cli_error
-from monarch_cli.options import JsonOption, RawOption, OutputFieldsOption, AppendFieldsOption, SessionPathOption
-from monarch_cli.output import format_bool, format_money, print_key_values, print_success, print_table, print_warning, render_json
+from monarch_cli.options import (
+    AppendFieldsOption,
+    JsonOption,
+    OutputFieldsOption,
+    RawOption,
+    SessionPathOption,
+)
+from monarch_cli.output import (
+    format_bool,
+    format_money,
+    print_key_values,
+    print_success,
+    print_table,
+    print_warning,
+    render_json,
+)
 from monarch_cli.session import require_session
 
 app = typer.Typer(
@@ -183,6 +198,30 @@ def set_amount_command(
         render_json(row, include_raw=raw_output)
         return
     print_key_values("Budget Amount Updated", _category_details(row.category, row.amount))
+
+
+@app.command("set-paydown-amount")
+@handle_cli_errors
+def set_paydown_amount_command(
+    month: Annotated[str, typer.Argument(help="Budget month (YYYY-MM).")],
+    account_id: Annotated[str, typer.Argument(help="Liability account id.")],
+    amount: Annotated[float, typer.Argument(help="Budget amount.")],
+    session_path: SessionPathOption = None,
+    apply_to_future: Annotated[bool, typer.Option("--apply-to-future")] = False,
+    json_output: JsonOption = False,
+    output_fields: OutputFieldsOption = None,
+    append_output_fields: AppendFieldsOption = None,
+) -> None:
+    """Set a single debt contribution, without applying an entire plan."""
+    updated = set_debt_paydown_budget_amount(
+        require_session(session_path), account_id, month, amount, apply_to_future=apply_to_future
+    )
+    if json_output:
+        render_json({"account_id": account_id, "month": month, "updated": updated})
+    elif updated:
+        print_success("Paydown budget amount updated.")
+    else:
+        print_warning("Paydown budget amount was not updated.")
 
 
 @app.command("set-group-amount")
@@ -503,6 +542,7 @@ def clear_command(
 
 
 _MONTH_COLUMNS = [
+    ("paydown_accounts", "muted"),
     ("month", "muted"),
     ("income_planned", ""),
     ("income_actual", ""),
@@ -544,6 +584,22 @@ def _print_budget(budget: Budget, *, title: str) -> None:
     print_table("Totals", _TOTAL_COLUMNS, (_totals_row(total) for total in budget.totals_by_month), source_rows=budget.totals_by_month)
     print_table("Groups", _GROUP_COLUMNS, (_group_row(row) for row in budget.groups), source_rows=budget.groups)
     print_table("Categories", _CATEGORY_COLUMNS, (_category_row(row) for row in budget.categories), source_rows=budget.categories)
+    if budget.paydown:
+        print_table(
+            "Debt Paydown",
+            [("id", "meta"), ("account", ""), ("planned", ""), ("actual", ""), ("remaining", "")],
+            (
+                {
+                    "id": row.account.id,
+                    "account": row.account.display_name,
+                    "planned": format_money(row.amount.planned_amount if row.amount else None),
+                    "actual": format_money(row.amount.actual_amount if row.amount else None),
+                    "remaining": format_money(row.amount.remaining_amount if row.amount else None),
+                }
+                for row in budget.paydown
+            ),
+            source_rows=budget.paydown,
+        )
     if budget.flex is not None:
         print_key_values("Flex Budget", _flex_details(budget.flex))
 
@@ -579,7 +635,8 @@ def _flex_settings_details(settings: FlexRolloverSettings) -> dict[str, object]:
 
 def _month_row(budget: Budget) -> dict[str, object]:
     totals = budget.totals_by_month[0] if budget.totals_by_month else None
-    return _totals_row(totals) if totals is not None else {"month": budget.start_month}
+    row = _totals_row(totals) if totals is not None else {"month": budget.start_month}
+    return {**row, "paydown_accounts": len(budget.paydown)}
 
 
 def _totals_row(total: BudgetMonthTotals) -> dict[str, object]:
